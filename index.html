@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>책 검색 테스트</title>
 <style>
-  :root { --bg:#fff; --fg:#2b2b2b; --muted:#7a7a7a; --line:#e6e6e6; --accent:#8a4b6b; --card:#faf8f7; }
+  :root { --bg:#fff; --fg:#2b2b2b; --muted:#7a7a7a; --line:#e6e6e6; --accent:#8a4b6b; --card:#faf8f7; --ok:#2e7d4f; --new:#b36b00; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#1f1f1f; --fg:#eaeaea; --muted:#a0a0a0; --line:#3a3a3a; --accent:#d59ab8; --card:#272727; }
+    :root { --bg:#1f1f1f; --fg:#eaeaea; --muted:#a0a0a0; --line:#3a3a3a; --accent:#d59ab8; --card:#272727; --ok:#6fcf97; --new:#f2b155; }
   }
   * { box-sizing: border-box; }
   body { margin:0; padding:16px; background:var(--bg); color:var(--fg);
@@ -23,24 +23,36 @@
   .row input { flex:1; }
   button { padding:10px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-size:15px; cursor:pointer; }
   button.sub { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  button.small { padding:6px 10px; font-size:13px; }
   .chk { display:flex; align-items:center; gap:6px; margin-top:10px; font-size:13px; color:var(--muted); }
   #status { margin:12px 0; min-height:20px; font-size:14px; }
   #status.err { color:#c0392b; }
+  #note { margin:0 0 8px; font-size:13px; color:var(--new); }
   ul { list-style:none; margin:0; padding:0; }
-  li.book { display:flex; gap:10px; padding:12px 0; border-bottom:1px solid var(--line); }
+  li.book { padding:12px 0; border-bottom:1px solid var(--line); }
+  .top { display:flex; gap:10px; }
   .imgs { display:flex; gap:6px; align-items:flex-end; flex:none; }
   .imgs img { height:96px; width:auto; background:var(--card); border:1px solid var(--line); border-radius:3px; }
-  .imgs img.spine { height:96px; }
   .info { min-width:0; }
   .t { font-weight:700; word-break:keep-all; }
   .m { color:var(--muted); font-size:13px; word-break:break-all; }
+  .pub-ok { color:var(--ok); font-weight:600; }
+  .pub-new { color:var(--new); font-weight:600; }
+  .panel { margin-top:10px; padding:12px; border:1px solid var(--accent); border-radius:10px; background:var(--card); }
+  .panel h2 { font-size:14px; margin:0 0 4px; }
+  .panel .hint { font-size:12px; color:var(--muted); margin:0 0 6px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .chip { padding:6px 10px; border:1px solid var(--line); border-radius:999px; background:var(--bg); color:var(--fg); font-size:13px; }
+  .chip[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .sugg { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .preview { margin-top:12px; padding:10px; border-radius:8px; background:var(--bg); border:1px dashed var(--line); font-size:13px; white-space:pre-wrap; word-break:break-all; }
   footer { margin-top:20px; font-size:12px; color:var(--muted); }
   footer a { color:var(--accent); }
 </style>
 </head>
 <body>
   <h1>책 검색 테스트</h1>
-  <div class="ver">v0.1.0 · 2026-12-20 · 검색 결과 확인용 (책은 추가되지 않아요)</div>
+  <div class="ver">v0.2.0 · 2026-12-20 · 검색·분류·출판사 확인용 (노션에는 아무것도 추가되지 않아요)</div>
 
   <details id="settings" open>
     <summary>연결 설정</summary>
@@ -60,6 +72,7 @@
   </form>
 
   <div id="status"></div>
+  <div id="note"></div>
   <ul id="list"></ul>
 
   <footer>도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
@@ -111,19 +124,64 @@
     return data;
   }
 
+  // 외부 데이터는 항상 textContent로 넣어 스크립트가 실행되지 않게 함
   function el(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
-    if (text != null) n.textContent = text; // 외부 데이터는 항상 textContent로 넣어 스크립트가 실행되지 않게 함
+    if (text != null) n.textContent = text;
     return n;
   }
 
-  function img(src, cls, alt) {
+  function img(src, alt) {
     if (!src || src.indexOf("https://image.yes24.com/") !== 0) return null;
     var i = document.createElement("img");
-    i.src = src; i.alt = alt; i.className = cls || "";
+    i.src = src; i.alt = alt;
     i.loading = "lazy"; i.referrerPolicy = "no-referrer";
     return i;
+  }
+
+  /* ---------- 분류·출판사 목록 (처음 한 번만 불러옴) ---------- */
+  var cats = null;      // { main:[{id,name}], sub:[{id,name,mainIds}] }
+  var pubs = null;      // { items:[{id,name,key}] }
+  var pubByKey = {};
+  var loadFailed = [];
+
+  // 출판사 이름 비교용 값 (Worker의 nameKey와 같은 규칙)
+  function nameKey(raw) {
+    var base = String(raw || "").normalize("NFC").toLowerCase();
+    var key = base.replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[\s·・\-_.,'"’‘`]/g, "");
+    return key || base.replace(/\s/g, "");
+  }
+
+  async function loadLists() {
+    if (cats && pubs) return;
+    loadFailed = [];
+    var r = await Promise.allSettled([cats ? null : api("/categories"), pubs ? null : api("/publishers")]);
+    if (!cats) {
+      if (r[0].status === "fulfilled") cats = r[0].value;
+      else loadFailed.push("분류 목록: " + r[0].reason.message);
+    }
+    if (!pubs) {
+      if (r[1].status === "fulfilled") {
+        pubs = r[1].value;
+        pubByKey = {};
+        pubs.items.forEach(function (p) { if (!pubByKey[p.key]) pubByKey[p.key] = p; });
+      } else loadFailed.push("출판사 목록: " + r[1].reason.message);
+    }
+    var notes = loadFailed.slice();
+    if ((cats && cats.truncated) || (pubs && pubs.truncated)) notes.push("항목이 너무 많아 일부만 불러왔어요.");
+    $("note").textContent = notes.join(" / ");
+  }
+
+  /* ---------- 검색 결과 ---------- */
+  function pubStatus(b) {
+    var s = el("div", "m");
+    s.appendChild(document.createTextNode("출판사: " + (b.publisher || "-") + " → "));
+    if (!pubs) { s.appendChild(document.createTextNode("목록을 불러오지 못했어요")); return s; }
+    var hit = pubByKey[b.publisherKey];
+    if (hit) s.appendChild(el("span", "pub-ok", "기존 출판사 연결 (" + hit.name + ")"));
+    else s.appendChild(el("span", "pub-new", "새로 추가"));
+    return s;
   }
 
   function render(items) {
@@ -131,27 +189,170 @@
     ul.textContent = "";
     items.forEach(function (b) {
       var li = el("li", "book");
+      var top = el("div", "top");
       var imgs = el("div", "imgs");
-      var c = img(b.cover, "", "표지"); if (c) imgs.appendChild(c);
-      var s = img(b.sideCover, "spine", "책등"); if (s) imgs.appendChild(s);
-      li.appendChild(imgs);
+      var c = img(b.cover, "표지"); if (c) imgs.appendChild(c);
+      var s = img(b.sideCover, "책등"); if (s) imgs.appendChild(s);
+      top.appendChild(imgs);
 
       var info = el("div", "info");
       info.appendChild(el("div", "t", b.title));
       if (b.subOriginal) info.appendChild(el("div", "m", "부제/원제: " + b.subOriginal));
       info.appendChild(el("div", "m", "작가: " + (b.author || "-")));
-      info.appendChild(el("div", "m", "출판사: " + (b.publisher || "-")));
+      info.appendChild(pubStatus(b));
       info.appendChild(el("div", "m", "출간일: " + (b.publishDate || "-") + " · 쪽수: " + (b.pages || "-")));
       if (b.link && b.link.indexOf("https://www.yes24.com/") === 0) {
         var a = el("a", "m", "YES24에서 보기");
         a.href = b.link; a.target = "_blank"; a.rel = "noopener noreferrer";
         info.appendChild(a);
       }
-      li.appendChild(info);
+      var pick = el("button", "sub small", "이 책으로 미리보기");
+      pick.type = "button";
+      pick.style.marginTop = "6px";
+      pick.addEventListener("click", function () { togglePanel(li, b); });
+      info.appendChild(pick);
+      top.appendChild(info);
+      li.appendChild(top);
       ul.appendChild(li);
     });
   }
 
+  /* ---------- 선택·수정 패널 (저장은 되지 않음) ---------- */
+  function togglePanel(li, b) {
+    var old = li.querySelector(".panel");
+    document.querySelectorAll(".panel").forEach(function (p) { p.remove(); });
+    if (old) return; // 다시 누르면 닫기
+    li.appendChild(buildPanel(b));
+  }
+
+  function chip(name, pressed, onClick) {
+    var c = el("button", "chip", name);
+    c.type = "button";
+    c.setAttribute("aria-pressed", pressed ? "true" : "false");
+    c.addEventListener("click", function () {
+      var on = c.getAttribute("aria-pressed") !== "true";
+      c.setAttribute("aria-pressed", on ? "true" : "false");
+      onClick(on);
+    });
+    return c;
+  }
+
+  function buildPanel(b) {
+    var panel = el("div", "panel");
+    panel.appendChild(el("h2", null, "추가될 내용 미리보기"));
+    panel.appendChild(el("p", "hint", "여기서 고친 내용은 이 화면에서만 확인돼요. 노션에는 저장되지 않아요."));
+
+    var state = { main: {}, sub: {}, showAllSub: false };
+
+    function field(label, value) {
+      panel.appendChild(el("label", null, label));
+      var inp = el("input"); inp.type = "text"; inp.value = value || "";
+      panel.appendChild(inp);
+      return inp;
+    }
+    var fTitle = field("책 제목", b.title);
+    var fSub = field("부제/원제", b.subOriginal);
+    var fAuthor = field("작가", b.author);
+    var fPub = field("출판사 (기존 이름을 입력하면 자동으로 연결돼요)", b.publisher);
+
+    var pubMsg = el("div", "m"); pubMsg.style.marginTop = "6px";
+    var sugg = el("div", "sugg");
+    panel.appendChild(pubMsg);
+    panel.appendChild(sugg);
+
+    function updatePub() {
+      sugg.textContent = "";
+      var v = fPub.value.trim();
+      pubMsg.textContent = "";
+      if (!v) { pubMsg.textContent = "출판사 없음 (비워둠)"; return; }
+      if (!pubs) { pubMsg.textContent = "출판사 목록을 불러오지 못해 연결 여부를 알 수 없어요."; return; }
+      var hit = pubByKey[nameKey(v)];
+      if (hit) {
+        pubMsg.appendChild(el("span", "pub-ok", "기존 출판사 연결: " + hit.name));
+        return;
+      }
+      pubMsg.appendChild(el("span", "pub-new", "새 출판사로 추가돼요"));
+      var k = nameKey(v);
+      var matches = pubs.items.filter(function (p) { return k && (p.key.indexOf(k) >= 0 || k.indexOf(p.key) >= 0); }).slice(0, 6);
+      matches.forEach(function (p) {
+        var sb = el("button", "chip", p.name);
+        sb.type = "button";
+        sb.addEventListener("click", function () { fPub.value = p.name; updatePub(); render3(); });
+        sugg.appendChild(sb);
+      });
+      if (matches.length) sugg.insertBefore(el("span", "m", "비슷한 기존 출판사:"), sugg.firstChild);
+    }
+    fPub.addEventListener("input", function () { updatePub(); render3(); });
+
+    // 대분류·중분류
+    var mainBox = el("div", "chips"), subBox = el("div", "chips");
+    panel.appendChild(el("label", null, "대분류 (여러 개 선택 가능)"));
+    panel.appendChild(mainBox);
+    panel.appendChild(el("label", null, "중분류 (여러 개 선택 가능)"));
+    var showAll = el("div", "chk");
+    var showAllCb = el("input"); showAllCb.type = "checkbox"; showAllCb.id = "showAllSub";
+    var showAllLb = el("label", null, "선택한 대분류와 상관없이 모든 중분류 보기"); showAllLb.htmlFor = "showAllSub"; showAllLb.style.margin = "0";
+    showAll.appendChild(showAllCb); showAll.appendChild(showAllLb);
+    panel.appendChild(showAll);
+    panel.appendChild(subBox);
+    showAllCb.addEventListener("change", function () { state.showAllSub = showAllCb.checked; renderSub(); });
+
+    var preview = el("div", "preview");
+    panel.appendChild(preview);
+
+    if (!cats) {
+      mainBox.appendChild(el("span", "m", "분류 목록을 불러오지 못했어요."));
+      showAll.style.display = "none";
+    } else {
+      cats.main.forEach(function (m) {
+        mainBox.appendChild(chip(m.name, false, function (on) {
+          if (on) state.main[m.id] = m.name; else delete state.main[m.id];
+          renderSub(); render3();
+        }));
+      });
+    }
+
+    function renderSub() {
+      subBox.textContent = "";
+      if (!cats) return;
+      var anyMain = Object.keys(state.main).length > 0;
+      cats.sub.forEach(function (s) {
+        var chosen = !!state.sub[s.id];
+        var linked = s.mainIds.length === 0 || s.mainIds.some(function (id) { return !!state.main[id]; });
+        var visible = chosen || state.showAllSub || (anyMain && linked) || (!anyMain && false);
+        if (!visible) return;
+        subBox.appendChild(chip(s.name, chosen, function (on) {
+          if (on) state.sub[s.id] = s.name; else delete state.sub[s.id];
+          renderSub(); render3();
+        }));
+      });
+      if (!subBox.children.length) {
+        subBox.appendChild(el("span", "m", anyMain ? "선택한 대분류에 연결된 중분류가 없어요." : "대분류를 먼저 고르면 해당 중분류가 나와요."));
+      }
+    }
+
+    function render3() {
+      var names = function (o) { var a = Object.keys(o).map(function (k) { return o[k]; }); return a.length ? a.join(", ") : "(없음)"; };
+      var v = fPub.value.trim();
+      var pubLine = !v ? "(없음)" : (pubs && pubByKey[nameKey(v)] ? pubByKey[nameKey(v)].name + " (기존 연결)" : v + " (새로 추가)");
+      preview.textContent =
+        "책 제목: " + fTitle.value.trim() + "\n" +
+        "부제/원제: " + (fSub.value.trim() || "(없음)") + "\n" +
+        "작가: " + (fAuthor.value.trim() || "(없음)") + "\n" +
+        "출판사: " + pubLine + "\n" +
+        "대분류: " + names(state.main) + "\n" +
+        "중분류: " + names(state.sub) + "\n" +
+        "상태: 읽고싶다\n" +
+        "출간일: " + (b.publishDate || "(없음)") + "\n" +
+        "페이지: " + (b.pages || "(없음)");
+    }
+    [fTitle, fSub, fAuthor].forEach(function (f) { f.addEventListener("input", render3); });
+
+    updatePub(); renderSub(); render3();
+    return panel;
+  }
+
+  /* ---------- 버튼·폼 ---------- */
   $("pingBtn").addEventListener("click", async function () {
     setStatus("연결 확인 중…");
     try { await api("/ping"); persist(); setStatus("연결 성공! 비밀번호와 허용 도메인 설정이 맞아요."); }
@@ -167,6 +368,8 @@
       var data = await api("/search?q=" + encodeURIComponent(q));
       persist();
       if (!data.items.length) { setStatus("검색 결과가 없어요."); return; }
+      setStatus("분류·출판사 목록을 확인하는 중…");
+      await loadLists(); // 실패해도 검색 결과는 보여줌
       setStatus(data.items.length + "권을 보여드려요. (전체 " + data.totalCount + "건)");
       render(data.items);
       $("settings").open = false;
