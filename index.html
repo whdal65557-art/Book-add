@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>책 검색 테스트</title>
+<title>책 추가 위젯</title>
 <style>
   :root { --bg:#fff; --fg:#2b2b2b; --muted:#7a7a7a; --line:#e6e6e6; --accent:#8a4b6b; --card:#faf8f7; --ok:#2e7d4f; --new:#b36b00; }
   @media (prefers-color-scheme: dark) {
@@ -46,13 +46,20 @@
   .chip[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
   .sugg { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
   .preview { margin-top:12px; padding:10px; border-radius:8px; background:var(--bg); border:1px dashed var(--line); font-size:13px; white-space:pre-wrap; word-break:break-all; }
+  .add-row { margin-top:12px; }
+  .add-msg { margin-top:8px; font-size:13px; word-break:keep-all; }
+  .add-msg.ok { color:var(--ok); }
+  .add-msg.err { color:#c0392b; }
+  .add-msg a { color:var(--accent); }
+  .added { color:var(--ok) !important; font-weight:600; }
+  button:disabled { opacity:.6; cursor:default; }
   footer { margin-top:20px; font-size:12px; color:var(--muted); }
   footer a { color:var(--accent); }
 </style>
 </head>
 <body>
-  <h1>책 검색 테스트</h1>
-  <div class="ver">v0.2.0 · 2026-12-20 · 검색·분류·출판사 확인용 (노션에는 아무것도 추가되지 않아요)</div>
+  <h1>책 추가</h1>
+  <div class="ver">v0.3.0 · 2026-12-20 · 책을 검색해 "책장에 추가"를 누르면 노션 책장에 페이지가 만들어져요</div>
 
   <details id="settings" open>
     <summary>연결 설정</summary>
@@ -108,14 +115,22 @@
     if ($("remember").checked) save("bookadd_pw", $("pw").value); else drop("bookadd_pw");
   }
 
-  async function api(path) {
+  // body를 넘기면 POST(JSON), 없으면 GET
+  async function api(path, body) {
     var base = baseUrl();
     if (!base) throw new Error("Worker 주소를 https://로 시작하는 형식으로 입력해 주세요. (끝에 / 나 경로 없이)");
     if (!$("pw").value) throw new Error("비밀번호를 입력해 주세요.");
+    var init = { headers: { "X-Widget-Password": $("pw").value } };
+    if (body !== undefined) {
+      init.method = "POST";
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
     var res;
     try {
-      res = await fetch(base + path, { headers: { "X-Widget-Password": $("pw").value } });
+      res = await fetch(base + path, init);
     } catch (e) {
+      if (body !== undefined) throw new Error("응답을 받지 못했어요. 책이 이미 추가됐을 수 있으니 노션 책장에서 먼저 확인한 뒤, 없을 때만 다시 시도해 주세요.");
       throw new Error("연결에 실패했어요. Worker 주소와 ALLOWED_ORIGIN 설정을 확인해 주세요.");
     }
     var data = null;
@@ -222,7 +237,14 @@
     var old = li.querySelector(".panel");
     document.querySelectorAll(".panel").forEach(function (p) { p.remove(); });
     if (old) return; // 다시 누르면 닫기
-    li.appendChild(buildPanel(b));
+    li.appendChild(buildPanel(b, li));
+  }
+
+  // 카드 맨 위에 "추가됨" 표시
+  function markAdded(li) {
+    if (!li || li.querySelector(".added")) return;
+    var inf = li.querySelector(".info");
+    if (inf) inf.insertBefore(el("div", "m added", "✓ 책장에 추가됨"), inf.firstChild);
   }
 
   function chip(name, pressed, onClick) {
@@ -237,10 +259,10 @@
     return c;
   }
 
-  function buildPanel(b) {
+  function buildPanel(b, li) {
     var panel = el("div", "panel");
     panel.appendChild(el("h2", null, "추가될 내용 미리보기"));
-    panel.appendChild(el("p", "hint", "여기서 고친 내용은 이 화면에서만 확인돼요. 노션에는 저장되지 않아요."));
+    panel.appendChild(el("p", "hint", "내용을 고친 뒤 아래 \"책장에 추가\"를 누르면, 이 내용으로 노션 책장에 페이지가 만들어져요. 상태는 \"읽고싶다\"로 들어가요."));
 
     var state = { main: {}, sub: {}, showAllSub: false };
 
@@ -347,6 +369,59 @@
         "페이지: " + (b.pages || "(없음)");
     }
     [fTitle, fSub, fAuthor].forEach(function (f) { f.addEventListener("input", render3); });
+
+    // 책장에 추가 버튼 (연타·재클릭 방지: 누르는 동안과 추가 후에는 잠김)
+    var addRow = el("div", "add-row");
+    var addBtn = el("button", null, "책장에 추가");
+    addBtn.type = "button";
+    var addMsg = el("div", "add-msg");
+    addRow.appendChild(addBtn);
+    panel.appendChild(addRow);
+    panel.appendChild(addMsg);
+
+    function showDone(url) {
+      addBtn.disabled = true; addBtn.textContent = "추가됨 ✓";
+      addMsg.className = "add-msg ok"; addMsg.textContent = "책장에 추가했어요. ";
+      if (url && /^https:\/\/(www\.)?notion\.so\//.test(url)) {
+        var a = el("a", null, "노션에서 열기");
+        a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        addMsg.appendChild(a);
+      }
+      markAdded(li);
+    }
+    if (b._done) showDone(b._done.url);
+
+    addBtn.addEventListener("click", async function () {
+      if (b._done || b._busy) return;
+      var t = fTitle.value.trim();
+      if (!t) { addMsg.className = "add-msg err"; addMsg.textContent = "책 제목을 입력해 주세요."; return; }
+      b._busy = true; addBtn.disabled = true; addBtn.textContent = "추가하는 중…";
+      addMsg.className = "add-msg"; addMsg.textContent = "";
+      var pubName = fPub.value.trim();
+      var hit = pubs && pubName ? pubByKey[nameKey(pubName)] : null;
+      var payload = {
+        title: t, subOriginal: fSub.value.trim(), author: fAuthor.value.trim(),
+        publishDate: b.publishDate, pages: b.pages, cover: b.cover, sideCover: b.sideCover, link: b.link,
+        mainIds: Object.keys(state.main), subIds: Object.keys(state.sub)
+      };
+      if (hit) payload.publisherId = hit.id; else if (pubName) payload.publisherName = pubName;
+      try {
+        var res = await api("/add", payload);
+        var p = res && res.publisher;
+        if (p && p.created && p.name && pubs) { // 새로 만든 출판사는 이 화면의 목록에도 반영
+          var k = nameKey(p.name);
+          if (!pubByKey[k]) { var np = { id: p.id, name: p.name, key: k }; pubs.items.push(np); pubByKey[k] = np; }
+        }
+        b._done = { url: res && res.url };
+        showDone(b._done.url);
+        updatePub();
+      } catch (e) {
+        addMsg.className = "add-msg err"; addMsg.textContent = e.message;
+        addBtn.disabled = false; addBtn.textContent = "책장에 추가";
+      } finally {
+        b._busy = false;
+      }
+    });
 
     updatePub(); renderSub(); render3();
     return panel;
