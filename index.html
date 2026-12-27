@@ -77,6 +77,14 @@
   .st-keep { color:var(--muted); }
   .st-none { color:var(--new); }
   .sec { margin:10px 0 2px; font-size:13px; color:var(--muted); }
+  .abar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0 0; }
+  #aprog { margin:6px 0 0; min-height:18px; font-size:12px; color:var(--muted); }
+  .am { display:flex; align-items:flex-start; gap:8px; padding:0 0 10px; font-size:13px; }
+  .am input { margin-top:3px; flex:none; width:18px; height:18px; }
+  .am .amt { min-width:0; flex:1; word-break:keep-all; overflow-wrap:anywhere; }
+  .lv { display:inline-block; padding:0 7px; margin-right:6px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid currentColor; }
+  .lv-ok { color:var(--ok); } .lv-chk { color:var(--new); } .lv-no { color:var(--muted); }
+  .am.err .amt { color:#c0392b; }
   footer { margin-top:18px; font-size:11px; color:var(--muted); }
   footer a { color:var(--accent); }
 </style>
@@ -122,11 +130,16 @@
       </div>
     </form>
     <div id="estatus"></div>
+    <div class="abar">
+      <button type="button" class="sub small" id="amatch">자동 매칭</button>
+      <button type="button" class="small" id="aapply" hidden>체크한 책 보강</button>
+    </div>
+    <div id="aprog"></div>
     <ul id="elist"></ul>
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.5.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
+  <footer>v0.6.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
 
 <script>
 (function () {
@@ -522,7 +535,7 @@
     if (enr.busy) return;
     enr.busy = true;
     var q = $("eq").value.trim();
-    if (reset) { enr.cursor = null; $("elist").textContent = ""; }
+    if (reset) { enr.cursor = null; $("elist").textContent = ""; setAProg(""); updateApplyBtn(); }
     setEStatus("불러오는 중…");
     try {
       var qs = [];
@@ -557,7 +570,7 @@
       row.appendChild(el("span", "go", "›"));
       row.addEventListener("click", function () { toggleEnrichPanel(li, it); });
       li.appendChild(row);
-      it._li = li;
+      it._li = li; li._it = it;
       ul.appendChild(li);
     });
   }
@@ -677,6 +690,8 @@
           var filled = out.filled || [];
           it.missing = (it.missing || []).filter(function (n) { return filled.indexOf(n) < 0; });
           updateRowInfo(li, it);
+          var amOld = li.querySelector(".am"); if (amOld) amOld.remove();
+          updateApplyBtn();
           btn.textContent = "보강 완료 ✓";
           msg.className = "add-msg ok";
           var lines = [];
@@ -699,6 +714,171 @@
     doSearch();
     return panel;
   }
+
+
+  /* ---------- 자동 매칭 + 일괄 보강 ---------- */
+  function normTitle(s) {
+    return String(s || "").normalize("NFC").toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
+  }
+  function titleNums(s) {
+    return (String(s || "").normalize("NFC").replace(/\([^)]*\)|\[[^\]]*\]/g, "").match(/\d+/g) || []).map(Number).join(",");
+  }
+  // 2 = 제목 일치(확실), 1 = 한쪽이 다른 쪽을 포함하고 숫자(권수)가 같음(확인 필요), 0 = 다름
+  function matchLevel(mine, theirs) {
+    var a = normTitle(mine), b = normTitle(theirs);
+    if (!a || !b) return 0;
+    if (a === b) return 2;
+    var sh = a.length <= b.length ? a : b, lo = a.length <= b.length ? b : a;
+    if (sh.length >= 4 && lo.indexOf(sh) >= 0 && titleNums(mine) === titleNums(theirs)) return 1;
+    return 0;
+  }
+  function completeness(b) { return (b.cover ? 1 : 0) + (b.sideCover ? 1 : 0) + (b.pages ? 1 : 0) + (b.publishDate ? 1 : 0) + (b.author ? 1 : 0) + (b.publisher ? 1 : 0); }
+  // 이 책(it)에서 b로 실제 채워질 칸 이름들 (보강 화면의 비교와 같은 기준)
+  function fillable(it, b) {
+    var miss = it.missing || [], out = [];
+    if (b.subOriginal) out.push("부제/원제");
+    [["작가", b.author], ["출판사", b.publisher], ["출간일", b.publishDate], ["페이지", b.pages], ["표지", b.cover], ["책등 이미지", b.sideCover], ["URL", b.link]].forEach(function (p) {
+      if (p[1] && miss.indexOf(p[0]) >= 0) out.push(p[0]);
+    });
+    return out;
+  }
+  function pickMatch(it, items) {
+    var best = null, lv = 0;
+    items.forEach(function (b) {
+      var l = matchLevel(it.title, b.title);
+      if (l > lv || (l === lv && l > 0 && best && completeness(b) > completeness(best))) { best = b; lv = l; }
+    });
+    return { book: best, level: lv };
+  }
+
+  var auto = { running: false, cancel: false, applying: false };
+
+  function setAProg(msg) { $("aprog").textContent = msg || ""; }
+
+  function updateApplyBtn() {
+    var n = 0;
+    document.querySelectorAll("#elist li.book").forEach(function (li) {
+      var it = li._it; if (it && it._am && it._am.checked && !it._done) n++;
+    });
+    var b = $("aapply");
+    b.hidden = n === 0 && !auto.applying;
+    if (!auto.applying) b.textContent = "체크한 " + n + "권 보강";
+  }
+
+  function renderAm(li, it) {
+    var old = li.querySelector(".am"); if (old) old.remove();
+    var m = it._am; if (!m) return;
+    var box = el("label", "am");
+    var cb = el("input"); cb.type = "checkbox";
+    var t = el("div", "amt");
+    if (!m.book) {
+      cb.disabled = true;
+      t.appendChild(el("span", "lv lv-no", "못 찾음"));
+      t.appendChild(document.createTextNode(m.msg || "제목이 맞는 결과가 없어요. 눌러서 직접 찾아 주세요."));
+    } else {
+      var fill = m.fill;
+      var lvEl = el("span", "lv " + (m.level === 2 ? "lv-ok" : "lv-chk"), m.level === 2 ? "확실" : "확인 필요");
+      t.appendChild(lvEl);
+      t.appendChild(document.createTextNode("예스24: " + m.book.title + (m.book.author ? " · " + m.book.author : "") + (m.book.publisher ? " · " + m.book.publisher : "")));
+      t.appendChild(el("div", "m meta", fill.length ? "채울 칸: " + fill.join(", ") : "채울 수 있는 칸이 없어요."));
+      if (!fill.length) { cb.disabled = true; m.checked = false; }
+    }
+    cb.checked = !!m.checked;
+    cb.addEventListener("change", function () { m.checked = cb.checked; updateApplyBtn(); });
+    box.appendChild(cb); box.appendChild(t);
+    // 목록 줄(버튼) 바로 아래에 둠
+    var row = li.querySelector(".bk");
+    row.insertAdjacentElement("afterend", box);
+  }
+
+  async function autoMatch() {
+    if (auto.running) { auto.cancel = true; return; }
+    if (auto.applying) return;
+    var todo = [];
+    document.querySelectorAll("#elist li.book").forEach(function (li) {
+      var it = li._it; if (it && !it._done && !it._am) todo.push(it);
+    });
+    if (!todo.length) { setAProg("매칭할 책이 없어요. (이미 매칭했거나 목록이 비어 있어요)"); return; }
+    auto.running = true; auto.cancel = false;
+    $("amatch").textContent = "중지";
+    await loadPubs();
+    var done = 0, idx = 0, fail = 0;
+    async function worker() {
+      while (!auto.cancel) {
+        var i = idx++; if (i >= todo.length) return;
+        var it = todo[i];
+        try {
+          var data = await api("/search?q=" + encodeURIComponent(it.title || ""));
+          var r = pickMatch(it, data.items || []);
+          it._am = { book: r.book, level: r.level, fill: r.book ? fillable(it, r.book) : [], checked: false };
+          it._am.checked = r.level === 2 && it._am.fill.length > 0;
+        } catch (e) {
+          fail++;
+          it._am = { book: null, level: 0, fill: [], checked: false, msg: "검색에 실패했어요. 눌러서 직접 찾아 주세요." };
+          if (/비밀번호|401|연결에 실패/.test(e.message || "")) { auto.cancel = true; setAProg(e.message); }
+        }
+        done++;
+        renderAm(it._li, it);
+        setAProg("매칭 중 " + done + "/" + todo.length);
+        updateApplyBtn();
+        await new Promise(function (r2) { setTimeout(r2, 120); });
+      }
+    }
+    await Promise.all([worker(), worker(), worker()]);
+    auto.running = false;
+    $("amatch").textContent = "자동 매칭";
+    var ok = 0, chk = 0, no = 0, nofill = 0;
+    todo.forEach(function (it) {
+      if (!it._am) return;
+      if (!it._am.book) no++; else if (!it._am.fill.length) nofill++; else if (it._am.level === 2) ok++; else chk++;
+    });
+    setAProg((auto.cancel ? "중지함. " : "매칭 끝. ") + "확실 " + ok + " · 확인 필요 " + chk + " · 못 찾음 " + no + (nofill ? " · 채울 칸 없음 " + nofill : "") +
+      (enr.cursor ? " · 목록에 더 있어요(더 보기 후 다시 자동 매칭)" : ""));
+    updateApplyBtn();
+  }
+
+  async function applyChecked() {
+    if (auto.applying || auto.running) return;
+    var list = [];
+    document.querySelectorAll("#elist li.book").forEach(function (li) {
+      var it = li._it; if (it && it._am && it._am.checked && !it._done && it._am.book) list.push(it);
+    });
+    if (!list.length) return;
+    auto.applying = true;
+    var btn = $("aapply"); btn.disabled = true; $("amatch").disabled = true;
+    await loadPubs();
+    var ok = 0, bad = 0, streak = 0;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i], b = it._am.book;
+      btn.textContent = "보강 중 " + (i + 1) + "/" + list.length;
+      var book = { subOriginal: b.subOriginal, author: b.author, publishDate: b.publishDate, pages: b.pages, cover: b.cover, sideCover: b.sideCover, link: b.link };
+      var hit = pubs && b.publisherKey ? pubByKey[b.publisherKey] : null;
+      if (hit) book.publisherId = hit.id; else if (b.publisher) book.publisherName = b.publisher;
+      try {
+        var out = await api("/enrich/apply", { pageId: it.id, book: book });
+        it._done = true; ok++; streak = 0;
+        var filled = out.filled || [];
+        it.missing = (it.missing || []).filter(function (n) { return filled.indexOf(n) < 0; });
+        var old = it._li.querySelector(".am"); if (old) old.remove();
+        updateRowInfo(it._li, it);
+      } catch (e) {
+        bad++; streak++;
+        it._am.checked = true;
+        var li = it._li, oldA = li.querySelector(".am"); if (oldA) oldA.classList.add("err");
+        var tt = oldA && oldA.querySelector(".amt");
+        if (tt) tt.appendChild(el("div", "m", "실패: " + e.message));
+        if (streak >= 3) { setAProg("연속으로 실패해서 멈췄어요. 마지막 오류: " + e.message); break; }
+      }
+      setAProg("완료 " + ok + "권 · 실패 " + bad + "권");
+      await new Promise(function (r2) { setTimeout(r2, 450); });
+    }
+    pubs = null; pubByKey = {}; // 새 출판사가 만들어졌을 수 있음
+    auto.applying = false; btn.disabled = false; $("amatch").disabled = false;
+    setAProg("끝났어요. 보강 " + ok + "권" + (bad ? " · 실패 " + bad + "권(해당 줄에 사유 표시, 체크 유지)" : "") + (streak >= 3 ? " · 중간에 멈춤" : ""));
+    updateApplyBtn();
+  }
+  $("amatch").addEventListener("click", autoMatch);
+  $("aapply").addEventListener("click", applyChecked);
 
   $("ef").addEventListener("submit", function (ev) { ev.preventDefault(); enrichLoad(true); });
   $("emore").addEventListener("click", function () { enrichLoad(false); });
