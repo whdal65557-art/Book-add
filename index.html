@@ -79,6 +79,9 @@
   .sec { margin:10px 0 2px; font-size:13px; color:var(--muted); }
   .abar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0 0; }
   #aprog { margin:6px 0 0; min-height:18px; font-size:12px; color:var(--muted); }
+  .rw { display:flex; align-items:center; }
+  .rw .bk { flex:1; min-width:0; }
+  .nl { flex:none; padding:8px 4px 8px 10px; color:var(--accent); font-size:13px; text-decoration:none; white-space:nowrap; }
   .am { display:flex; align-items:flex-start; gap:8px; padding:0 0 10px; font-size:13px; }
   .am input { margin-top:3px; flex:none; width:18px; height:18px; }
   .am .amt { min-width:0; flex:1; word-break:keep-all; overflow-wrap:anywhere; }
@@ -133,13 +136,14 @@
     <div class="abar">
       <button type="button" class="sub small" id="amatch">자동 매칭</button>
       <button type="button" class="small" id="aapply" hidden>체크한 책 보강</button>
+      <button type="button" class="sub small" id="aclear" hidden>완료한 책 지우기</button>
     </div>
     <div id="aprog"></div>
     <ul id="elist"></ul>
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.6.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
+  <footer>v0.6.1 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
 
 <script>
 (function () {
@@ -535,7 +539,7 @@
     if (enr.busy) return;
     enr.busy = true;
     var q = $("eq").value.trim();
-    if (reset) { enr.cursor = null; $("elist").textContent = ""; setAProg(""); updateApplyBtn(); }
+    if (reset) { enr.cursor = null; $("elist").textContent = ""; setAProg(""); updateApplyBtn(); updateClearBtn(); }
     setEStatus("불러오는 중…");
     try {
       var qs = [];
@@ -569,7 +573,14 @@
       row.appendChild(info);
       row.appendChild(el("span", "go", "›"));
       row.addEventListener("click", function () { toggleEnrichPanel(li, it); });
-      li.appendChild(row);
+      var rw = el("div", "rw");
+      rw.appendChild(row);
+      if (it.url && /^https:\/\/www\.notion\.so\//.test(it.url)) {
+        var nl = el("a", "nl", "노션 ↗");
+        nl.href = it.url; nl.target = "_blank"; nl.rel = "noopener noreferrer";
+        rw.appendChild(nl);
+      }
+      li.appendChild(rw);
       it._li = li; li._it = it;
       ul.appendChild(li);
     });
@@ -691,7 +702,7 @@
           it.missing = (it.missing || []).filter(function (n) { return filled.indexOf(n) < 0; });
           updateRowInfo(li, it);
           var amOld = li.querySelector(".am"); if (amOld) amOld.remove();
-          updateApplyBtn();
+          updateApplyBtn(); updateClearBtn();
           btn.textContent = "보강 완료 ✓";
           msg.className = "add-msg ok";
           var lines = [];
@@ -787,8 +798,7 @@
     cb.addEventListener("change", function () { m.checked = cb.checked; updateApplyBtn(); });
     box.appendChild(cb); box.appendChild(t);
     // 목록 줄(버튼) 바로 아래에 둠
-    var row = li.querySelector(".bk");
-    row.insertAdjacentElement("afterend", box);
+    li.querySelector(".rw").insertAdjacentElement("afterend", box);
   }
 
   async function autoMatch() {
@@ -845,7 +855,7 @@
     });
     if (!list.length) return;
     auto.applying = true;
-    var btn = $("aapply"); btn.disabled = true; $("amatch").disabled = true;
+    var btn = $("aapply"); btn.disabled = true; $("amatch").disabled = true; $("aclear").disabled = true;
     await loadPubs();
     var ok = 0, bad = 0, streak = 0;
     for (var i = 0; i < list.length; i++) {
@@ -873,10 +883,27 @@
       await new Promise(function (r2) { setTimeout(r2, 450); });
     }
     pubs = null; pubByKey = {}; // 새 출판사가 만들어졌을 수 있음
-    auto.applying = false; btn.disabled = false; $("amatch").disabled = false;
+    auto.applying = false; btn.disabled = false; $("amatch").disabled = false; $("aclear").disabled = false;
     setAProg("끝났어요. 보강 " + ok + "권" + (bad ? " · 실패 " + bad + "권(해당 줄에 사유 표시, 체크 유지)" : "") + (streak >= 3 ? " · 중간에 멈춤" : ""));
-    updateApplyBtn();
+    updateApplyBtn(); updateClearBtn();
   }
+
+  function updateClearBtn() {
+    var n = 0;
+    document.querySelectorAll("#elist li.book").forEach(function (li) { if (li._it && li._it._done) n++; });
+    var b = $("aclear"); b.hidden = n === 0; b.textContent = "완료한 책 " + n + "권 지우기";
+  }
+  // 화면 목록에서만 치움 (노션 데이터는 그대로)
+  function clearDone() {
+    if (auto.applying || auto.running) return;
+    var n = 0;
+    document.querySelectorAll("#elist li.book").forEach(function (li) { if (li._it && li._it._done) { li.remove(); n++; } });
+    setAProg(n + "권을 목록에서 지웠어요. (노션 책은 그대로예요)");
+    var left = $("elist").children.length;
+    setEStatus(left ? left + "권" + (enr.cursor ? " (더 있어요)" : "") : (enr.cursor ? "목록을 다 비웠어요. [더 보기]로 이어서 불러오세요." : "목록이 비었어요."));
+    updateApplyBtn(); updateClearBtn();
+  }
+  $("aclear").addEventListener("click", clearDone);
   $("amatch").addEventListener("click", autoMatch);
   $("aapply").addEventListener("click", applyChecked);
 
