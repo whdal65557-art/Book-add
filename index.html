@@ -28,6 +28,8 @@
   .chk { display:flex; align-items:center; gap:6px; margin-top:10px; font-size:13px; color:var(--muted); }
   #status { margin:10px 0 4px; min-height:20px; font-size:13px; color:var(--muted); }
   #status.err { color:#c0392b; }
+  #status.ok { color:var(--ok); font-weight:600; }
+  #status a { color:var(--accent); font-weight:400; margin-left:6px; }
   #note { margin:0 0 6px; font-size:12px; color:var(--new); }
   ul { list-style:none; margin:0; padding:0; }
   li.book { border-top:1px solid var(--line); }
@@ -37,6 +39,7 @@
   .info { min-width:0; flex:1; }
   .t { font-weight:700; word-break:keep-all; }
   .m { color:var(--muted); font-size:13px; word-break:break-all; }
+  .meta { word-break:keep-all; overflow-wrap:anywhere; }
   .go { flex:none; color:var(--muted); font-size:18px; }
   .pub-ok { color:var(--ok); font-weight:600; }
   .pub-new { color:var(--new); font-weight:600; }
@@ -57,6 +60,23 @@
   .add-msg a { color:var(--accent); }
   .added { color:var(--ok) !important; font-weight:600; }
   button:disabled { opacity:.6; cursor:default; }
+  .tabs { display:flex; gap:8px; margin:0 0 12px; }
+  .tab { padding:6px 14px; font-size:14px; background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:999px; }
+  .tab[aria-selected="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+  #estatus { margin:10px 0 4px; min-height:20px; font-size:13px; color:var(--muted); }
+  #estatus.err { color:#c0392b; }
+  .mini { display:flex; gap:10px; align-items:center; width:100%; padding:8px 0 8px 8px; background:transparent; color:var(--fg); border:0; border-top:1px solid var(--line); border-left:3px solid transparent; border-radius:0; text-align:left; font-size:14px; }
+  .mini[aria-pressed="true"] { border-left-color:var(--accent); background:var(--bg); }
+  .mini img, .mini .noimg { flex:none; height:48px; width:auto; min-width:34px; background:var(--card); border:1px solid var(--line); border-radius:3px; }
+  .cmp { margin-top:10px; }
+  .cmp .r { padding:8px 0; border-top:1px solid var(--line); }
+  .cmp .h { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
+  .cmp .h b { font-weight:600; }
+  .cmp .v { font-size:13px; color:var(--muted); word-break:break-all; }
+  .st-fill { color:var(--ok); }
+  .st-keep { color:var(--muted); }
+  .st-none { color:var(--new); }
+  .sec { margin:10px 0 2px; font-size:13px; color:var(--muted); }
   footer { margin-top:18px; font-size:11px; color:var(--muted); }
   footer a { color:var(--accent); }
 </style>
@@ -76,6 +96,12 @@
     <div class="row"><button type="button" class="sub" id="pingBtn">연결 확인</button></div>
   </div>
 
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab" id="t-add" role="tab" aria-selected="true">책 추가</button>
+    <button type="button" class="tab" id="t-enrich" role="tab" aria-selected="false">보강</button>
+  </div>
+
+  <div id="tab-add">
   <form id="f">
     <div class="row" style="margin-top:0">
       <input id="q" type="text" placeholder="책 제목" autocomplete="off" enterkeyhint="search">
@@ -86,8 +112,21 @@
   <div id="status"></div>
   <div id="note"></div>
   <ul id="list"></ul>
+  </div>
 
-  <footer>v0.4.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
+  <div id="tab-enrich" hidden>
+    <form id="ef">
+      <div class="row" style="margin-top:0">
+        <input id="eq" type="text" placeholder="제목으로 찾기 (비우면 빈 칸이 있는 책)" autocomplete="off" enterkeyhint="search">
+        <button type="submit">찾기</button>
+      </div>
+    </form>
+    <div id="estatus"></div>
+    <ul id="elist"></ul>
+    <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
+  </div>
+
+  <footer>v0.5.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
 
 <script>
 (function () {
@@ -112,6 +151,24 @@
     var s = $("status");
     s.textContent = msg || "";
     s.className = isErr ? "err" : "";
+  }
+
+  // 책을 추가한 뒤 화면 정리: 목록·검색창을 비우고 맨 위에 결과 한 줄만 남긴 뒤 검색창으로 이동
+  function afterAdd(title, url) {
+    $("list").textContent = "";
+    $("note").textContent = "";
+    $("q").value = "";
+    var st = $("status");
+    st.textContent = "";
+    st.className = "ok";
+    st.appendChild(document.createTextNode("✓ '" + title + "' 책장에 추가했어요"));
+    if (url && /^https:\/\/(www\.)?notion\.so\//.test(url)) {
+      var a = document.createElement("a");
+      a.textContent = "노션에서 열기"; a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      st.appendChild(a);
+    }
+    try { window.scrollTo(0, 0); } catch (e) {}
+    try { $("q").focus(); } catch (e) {}
   }
 
   function baseUrl() {
@@ -415,6 +472,7 @@
         b._done = { url: res && res.url };
         showDone(b._done.url);
         updatePub();
+        afterAdd(t, b._done.url);
       } catch (e) {
         addMsg.className = "add-msg err"; addMsg.textContent = e.message;
         addBtn.disabled = false; addBtn.textContent = "책장에 추가";
@@ -426,6 +484,224 @@
     syncSummary(); updatePub(); renderSub();
     return panel;
   }
+
+  /* ---------- 탭 ---------- */
+  function showTab(name) {
+    ["add", "enrich"].forEach(function (t) {
+      $("tab-" + t).hidden = t !== name;
+      $("t-" + t).setAttribute("aria-selected", t === name ? "true" : "false");
+    });
+    if (name === "enrich" && !enr.loaded && !enr.busy) {
+      if (baseUrl() && $("pw").value) enrichLoad(true);
+      else { showSettings(true); setEStatus("⚙ 설정에서 Worker 주소와 비밀번호를 입력해 주세요.", true); }
+    }
+  }
+  $("t-add").addEventListener("click", function () { showTab("add"); });
+  $("t-enrich").addEventListener("click", function () { showTab("enrich"); });
+
+  /* ---------- 보강 탭: 빈 칸이 있는 기존 책에 예스24 정보 채우기 ---------- */
+  var enr = { cursor: null, loaded: false, busy: false };
+
+  function setEStatus(msg, isErr) {
+    var s = $("estatus");
+    s.textContent = msg || "";
+    s.className = isErr ? "err" : "";
+  }
+
+  // 출판사 목록은 비교 화면에서 "기존 연결/새로 추가"를 보여주려고 필요할 때 한 번 불러옴
+  async function loadPubs() {
+    if (pubs) return;
+    try {
+      pubs = await api("/publishers");
+      pubByKey = {};
+      pubs.items.forEach(function (p) { if (!pubByKey[p.key]) pubByKey[p.key] = p; });
+    } catch (e) { pubs = null; }
+  }
+
+  async function enrichLoad(reset) {
+    if (enr.busy) return;
+    enr.busy = true;
+    var q = $("eq").value.trim();
+    if (reset) { enr.cursor = null; $("elist").textContent = ""; }
+    setEStatus("불러오는 중…");
+    try {
+      var qs = [];
+      if (q) qs.push("q=" + encodeURIComponent(q));
+      if (enr.cursor) qs.push("cursor=" + encodeURIComponent(enr.cursor));
+      var data = await api("/enrich/list" + (qs.length ? "?" + qs.join("&") : ""));
+      persist();
+      enr.loaded = true;
+      enr.cursor = data.next || null;
+      renderEnrich(data.items || []);
+      $("emore").hidden = !enr.cursor;
+      var n = $("elist").children.length;
+      setEStatus(n ? n + "권" + (enr.cursor ? " (더 있어요)" : "") + (q ? " · 검색 결과" : " · 빈 칸이 있는 책") : (q ? "검색 결과가 없어요." : "빈 칸이 있는 책이 없어요."));
+    } catch (e) { setEStatus(e.message, true); }
+    finally { enr.busy = false; }
+  }
+
+  function missingText(it) {
+    return it.missing && it.missing.length ? "비어 있음: " + it.missing.join(", ") : "빈 칸 없음";
+  }
+
+  function renderEnrich(items) {
+    var ul = $("elist");
+    items.forEach(function (it) {
+      var li = el("li", "book");
+      var row = el("button", "bk");
+      row.type = "button";
+      var info = el("div", "info");
+      info.appendChild(el("div", "t", it.title || "(제목 없음)"));
+      info.appendChild(el("div", "m meta", [it.status, missingText(it)].filter(Boolean).join(" · ")));
+      row.appendChild(info);
+      row.appendChild(el("span", "go", "›"));
+      row.addEventListener("click", function () { toggleEnrichPanel(li, it); });
+      li.appendChild(row);
+      it._li = li;
+      ul.appendChild(li);
+    });
+  }
+
+  function toggleEnrichPanel(li, it) {
+    var old = li.querySelector(".panel");
+    document.querySelectorAll("#elist .panel").forEach(function (p) { p.remove(); });
+    if (old) return;
+    li.appendChild(buildEnrichPanel(it, li));
+  }
+
+  function updateRowInfo(li, it) {
+    var m = li.querySelector(".info .meta");
+    if (m) m.textContent = [it.status, missingText(it)].filter(Boolean).join(" · ");
+    if (!li.querySelector(".added")) {
+      var inf = li.querySelector(".info");
+      if (inf) inf.insertBefore(el("div", "m added", "✓ 보강함"), inf.firstChild);
+    }
+  }
+
+  function buildEnrichPanel(it, li) {
+    var panel = el("div", "panel");
+    panel.appendChild(el("div", "ptitle", it.title || "(제목 없음)"));
+    panel.appendChild(el("div", "m", "예스24에서 같은 책을 골라 주세요. 비어 있는 칸만 채우고, 이미 있는 값·제목·상태·분류는 그대로 둬요."));
+
+    var sRow = el("div", "row");
+    var qi = el("input"); qi.type = "text"; qi.value = it.title || ""; qi.setAttribute("enterkeyhint", "search"); qi.autocomplete = "off";
+    var qb = el("button", "sub small", "다시 찾기"); qb.type = "button";
+    sRow.appendChild(qi); sRow.appendChild(qb);
+    panel.appendChild(sRow);
+
+    var sMsg = el("div", "m"); sMsg.style.marginTop = "6px";
+    var res = el("div");
+    var cmp = el("div", "cmp");
+    panel.appendChild(sMsg); panel.appendChild(res); panel.appendChild(cmp);
+
+    var picked = null;
+
+    async function doSearch() {
+      var q = qi.value.trim();
+      if (!q) { sMsg.textContent = "검색어를 입력해 주세요."; return; }
+      sMsg.textContent = "예스24에서 찾는 중…"; res.textContent = ""; cmp.textContent = ""; picked = null;
+      try {
+        var data = await api("/search?q=" + encodeURIComponent(q));
+        if (!data.items.length) { sMsg.textContent = "검색 결과가 없어요. 검색어를 바꿔 보세요."; return; }
+        sMsg.textContent = "맞는 책을 눌러 주세요.";
+        data.items.forEach(function (b) {
+          var m = el("button", "mini");
+          m.type = "button"; m.setAttribute("aria-pressed", "false");
+          var c = img(b.cover, "표지"); m.appendChild(c || el("span", "noimg"));
+          var inf = el("div", "info");
+          inf.appendChild(el("div", "t", b.title));
+          inf.appendChild(el("div", "m", [b.author, b.publisher].filter(Boolean).join(" · ") || "-"));
+          inf.appendChild(el("div", "m", [b.publishDate, b.pages ? b.pages + "쪽" : ""].filter(Boolean).join(" · ")));
+          m.appendChild(inf);
+          m.addEventListener("click", function () {
+            res.querySelectorAll(".mini").forEach(function (x) { x.setAttribute("aria-pressed", "false"); });
+            m.setAttribute("aria-pressed", "true");
+            picked = b; showCompare(b);
+          });
+          res.appendChild(m);
+        });
+      } catch (e) { sMsg.textContent = e.message; }
+    }
+    qb.addEventListener("click", doSearch);
+    qi.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); doSearch(); } });
+
+    async function showCompare(b) {
+      cmp.textContent = "";
+      await loadPubs();
+      var miss = it.missing || [];
+      var pubHit = pubs && b.publisherKey ? pubByKey[b.publisherKey] : null;
+      var fields = [
+        { label: "부제/원제", prop: null, has: !!b.subOriginal, val: b.subOriginal },
+        { label: "작가", prop: "작가", has: !!b.author, val: b.author },
+        { label: "출판사", prop: "출판사", has: !!b.publisher, val: b.publisher ? b.publisher + (pubs ? (pubHit ? " (기존 출판사 연결)" : " (새 출판사로 추가)") : "") : "" },
+        { label: "출간일", prop: "출간일", has: !!b.publishDate, val: b.publishDate },
+        { label: "페이지", prop: "페이지", has: !!b.pages, val: b.pages ? b.pages + "쪽" : "" },
+        { label: "표지", prop: "표지", has: !!b.cover, val: "예스24 표지 이미지" },
+        { label: "책등 이미지", prop: "책등 이미지", has: !!b.sideCover, val: "예스24 책등 이미지" },
+        { label: "URL", prop: "URL", has: !!b.link, val: "YES24 상품 페이지" }
+      ];
+      var fillCount = 0;
+      cmp.appendChild(el("div", "sec", "채울 내용 (비어 있는 칸만 채워져요)"));
+      fields.forEach(function (f) {
+        var r = el("div", "r"), h = el("div", "h");
+        h.appendChild(el("b", null, f.label));
+        var st;
+        if (!f.has) st = el("span", "st-none", "예스24에 값 없음");
+        else if (f.prop === null) { st = el("span", "st-fill", "비어 있으면 채움"); fillCount++; }
+        else if (miss.indexOf(f.prop) < 0) st = el("span", "st-keep", "이미 있음 → 유지");
+        else { st = el("span", "st-fill", "비어 있음 → 채움"); fillCount++; }
+        h.appendChild(st);
+        r.appendChild(h);
+        if (f.has) r.appendChild(el("div", "v", f.val));
+        cmp.appendChild(r);
+      });
+
+      var addRow = el("div", "add-row");
+      var btn = el("button", null, "빈 칸 채우기"); btn.type = "button";
+      addRow.appendChild(btn);
+      var msg = el("div", "add-msg");
+      cmp.appendChild(addRow); cmp.appendChild(msg);
+      if (it._done) { btn.disabled = true; btn.textContent = "보강 완료 ✓"; }
+      else if (!fillCount) { btn.disabled = true; msg.className = "add-msg"; msg.textContent = "채울 수 있는 빈 칸이 없어요."; }
+
+      btn.addEventListener("click", async function () {
+        if (it._done || it._busy) return;
+        it._busy = true; btn.disabled = true; btn.textContent = "채우는 중…";
+        msg.className = "add-msg"; msg.textContent = "";
+        var book = { subOriginal: b.subOriginal, author: b.author, publishDate: b.publishDate, pages: b.pages, cover: b.cover, sideCover: b.sideCover, link: b.link };
+        if (pubHit) book.publisherId = pubHit.id; else if (b.publisher) book.publisherName = b.publisher;
+        try {
+          var out = await api("/enrich/apply", { pageId: it.id, book: book });
+          it._done = true;
+          pubs = null; pubByKey = {}; // 새 출판사가 만들어졌을 수 있어 다음 비교 때 다시 불러옴
+          var filled = out.filled || [];
+          it.missing = (it.missing || []).filter(function (n) { return filled.indexOf(n) < 0; });
+          updateRowInfo(li, it);
+          btn.textContent = "보강 완료 ✓";
+          msg.className = "add-msg ok";
+          var lines = [];
+          lines.push(filled.length ? "채운 칸: " + filled.join(", ") : "채운 칸이 없어요.");
+          if (out.kept && out.kept.length) lines.push("이미 있어서 유지: " + out.kept.join(", "));
+          if (out.noData && out.noData.length) lines.push("예스24에 값 없음: " + out.noData.join(", "));
+          msg.textContent = lines.join(" / ") + " ";
+          if (out.url && /^https:\/\/(www\.)?notion\.so\//.test(out.url)) {
+            var a = el("a", null, "노션에서 열기");
+            a.href = out.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+            msg.appendChild(a);
+          }
+        } catch (e) {
+          msg.className = "add-msg err"; msg.textContent = e.message;
+          btn.disabled = false; btn.textContent = "빈 칸 채우기";
+        } finally { it._busy = false; }
+      });
+    }
+
+    doSearch();
+    return panel;
+  }
+
+  $("ef").addEventListener("submit", function (ev) { ev.preventDefault(); enrichLoad(true); });
+  $("emore").addEventListener("click", function () { enrichLoad(false); });
 
   /* ---------- 버튼·폼 ---------- */
   $("pingBtn").addEventListener("click", async function () {
