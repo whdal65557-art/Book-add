@@ -143,7 +143,7 @@
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.6.1 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
+  <footer>v0.6.2 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
 
 <script>
 (function () {
@@ -575,7 +575,7 @@
       row.addEventListener("click", function () { toggleEnrichPanel(li, it); });
       var rw = el("div", "rw");
       rw.appendChild(row);
-      if (it.url && /^https:\/\/www\.notion\.so\//.test(it.url)) {
+      if (it.url && /^https:\/\/(www\.)?notion\.so\//.test(it.url)) {
         var nl = el("a", "nl", "노션 ↗");
         nl.href = it.url; nl.target = "_blank"; nl.rel = "noopener noreferrer";
         rw.appendChild(nl);
