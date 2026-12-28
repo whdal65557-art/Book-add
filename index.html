@@ -128,7 +128,7 @@
   <div id="tab-enrich" hidden>
     <form id="ef">
       <div class="row" style="margin-top:0">
-        <input id="eq" type="text" placeholder="제목으로 찾기 (비우면 빈 칸이 있는 책)" autocomplete="off" enterkeyhint="search">
+        <input id="eq" type="text" placeholder="제목으로 찾기 (빈 칸이 있는 책만 나와요)" autocomplete="off" enterkeyhint="search">
         <button type="submit">찾기</button>
       </div>
     </form>
@@ -143,7 +143,7 @@
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.6.2 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
+  <footer>v0.7.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
 
 <script>
 (function () {
@@ -552,7 +552,7 @@
       renderEnrich(data.items || []);
       $("emore").hidden = !enr.cursor;
       var n = $("elist").children.length;
-      setEStatus(n ? n + "권" + (enr.cursor ? " (더 있어요)" : "") + (q ? " · 검색 결과" : " · 빈 칸이 있는 책") : (q ? "검색 결과가 없어요." : "빈 칸이 있는 책이 없어요."));
+      setEStatus(n ? n + "권" + (enr.cursor ? " (더 있어요)" : "") + (q ? " · 검색 결과(빈 칸이 있는 책만)" : " · 빈 칸이 있는 책") : (q ? "빈 칸이 있는 책 중 검색 결과가 없어요." : "빈 칸이 있는 책이 없어요."));
     } catch (e) { setEStatus(e.message, true); }
     finally { enr.busy = false; }
   }
@@ -606,6 +606,13 @@
     var panel = el("div", "panel");
     panel.appendChild(el("div", "ptitle", it.title || "(제목 없음)"));
     panel.appendChild(el("div", "m", "예스24에서 같은 책을 골라 주세요. 비어 있는 칸만 채우고, 이미 있는 값·제목·상태·분류는 그대로 둬요."));
+
+    var iRow = el("div", "row"); iRow.style.alignItems = "center";
+    var ib2 = el("button", "sub small", "독립출판으로 표시"); ib2.type = "button";
+    var im = el("div", "m ind-msg"); im.style.margin = "0";
+    ib2.addEventListener("click", function () { markIndie(it, li, ib2, im); });
+    iRow.appendChild(ib2); iRow.appendChild(im);
+    panel.appendChild(iRow);
 
     var sRow = el("div", "row");
     var qi = el("input"); qi.type = "text"; qi.value = it.title || ""; qi.setAttribute("enterkeyhint", "search"); qi.autocomplete = "off";
@@ -776,6 +783,25 @@
     if (!auto.applying) b.textContent = "체크한 " + n + "권 보강";
   }
 
+
+  // 예스24에 없는 책(독립출판 등)을 "독립출판"으로 표시 → 보강 목록에서 빠짐 (되돌리기는 노션에서 체크 해제)
+  async function markIndie(it, li, btn, msgEl) {
+    if (it._busy || it._done) return;
+    if (!window.confirm("'" + (it.title || "이 책") + "' 을(를) 독립출판으로 표시할까요?\n보강 목록에서 빠지고, 노션 '독립출판' 칸이 체크돼요. (되돌리려면 노션에서 체크를 풀면 돼요)")) return;
+    it._busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = "표시하는 중…";
+    try {
+      await api("/enrich/mark", { pageId: it.id });
+      li.remove();
+      setAProg("'" + (it.title || "책") + "' 을(를) 독립출판으로 표시했어요. 목록에서 뺐어요.");
+      var left = $("elist").children.length;
+      setEStatus(left ? left + "권" + (enr.cursor ? " (더 있어요)" : "") : "목록이 비었어요.");
+      updateApplyBtn(); updateClearBtn();
+    } catch (e) {
+      it._busy = false; btn.disabled = false; btn.textContent = old;
+      if (msgEl) { msgEl.className = "add-msg err"; msgEl.textContent = e.message; } else setAProg(e.message);
+    }
+  }
+
   function renderAm(li, it) {
     var old = li.querySelector(".am"); if (old) old.remove();
     var m = it._am; if (!m) return;
@@ -786,6 +812,9 @@
       cb.disabled = true;
       t.appendChild(el("span", "lv lv-no", "못 찾음"));
       t.appendChild(document.createTextNode(m.msg || "제목이 맞는 결과가 없어요. 눌러서 직접 찾아 주세요."));
+      var ib = el("button", "sub small", "독립출판으로 표시"); ib.type = "button"; ib.style.marginLeft = "6px";
+      ib.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); markIndie(it, li, ib, null); });
+      t.appendChild(ib);
     } else {
       var fill = m.fill;
       var lvEl = el("span", "lv " + (m.level === 2 ? "lv-ok" : "lv-chk"), m.level === 2 ? "확실" : "확인 필요");
