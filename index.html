@@ -145,7 +145,7 @@
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.8.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>)</footer>
+  <footer>v0.8.2 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>) <span id="sver"></span></footer>
 
 <script>
 (function () {
@@ -539,7 +539,7 @@
 
   async function enrichLoad(reset) {
     if (enr.busy) return;
-    enr.busy = true;
+    enr.busy = true; showServerVersion();
     var q = $("eq").value.trim();
     if (reset) { enr.cursor = null; $("elist").textContent = ""; setAProg(""); updateApplyBtn(); updateClearBtn(); }
     setEStatus("불러오는 중…");
@@ -670,7 +670,6 @@
         { label: "출간일", prop: "출간일", has: !!b.publishDate, val: b.publishDate },
         { label: "페이지", prop: "페이지", has: !!b.pages, val: b.pages ? b.pages + "쪽" : "" },
         { label: "표지", prop: "표지", has: !!b.cover, val: "예스24 표지 이미지" },
-        { label: "책등 이미지", prop: "책등 이미지", has: !!b.sideCover, val: "예스24 책등 이미지" },
         { label: "URL", prop: "URL", has: !!b.link, val: "YES24 상품 페이지" }
       ];
       var fillCount = 0;
@@ -726,7 +725,7 @@
         if (it._done || it._busy) return;
         it._busy = true; btn.disabled = true; btn.textContent = "채우는 중…";
         msg.className = "add-msg"; msg.textContent = "";
-        var book = { subOriginal: b.subOriginal, author: b.author, publishDate: b.publishDate, pages: b.pages, cover: b.cover, sideCover: b.sideCover, link: b.link };
+        var book = { subOriginal: b.subOriginal, author: b.author, publishDate: b.publishDate, pages: b.pages, cover: b.cover, link: b.link };
         if (pubHit) book.publisherId = pubHit.id; else if (b.publisher) book.publisherName = b.publisher;
         try {
           var out = await api("/enrich/apply", { pageId: it.id, book: book });
@@ -761,6 +760,14 @@
   }
 
 
+
+  // 서버 버전을 화면 맨 아래에 표시 (Worker를 교체했는지 확인용)
+  var verShown = false;
+  function showServerVersion() {
+    if (verShown) return; verShown = true;
+    api("/ping").then(function (d) { $("sver").textContent = "· 서버 " + (d && d.version ? "v" + d.version : "(구버전)"); }).catch(function () { verShown = false; });
+  }
+
   /* ---------- 자동 매칭 + 일괄 보강 ---------- */
   function normTitle(s) {
     return String(s || "").normalize("NFC").toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}]/gu, "");
@@ -782,7 +789,7 @@
   function fillable(it, b) {
     var miss = it.missing || [], out = [];
     if (b.subOriginal) out.push("부제/원제");
-    [["작가", b.author], ["출판사", b.publisher], ["출간일", b.publishDate], ["페이지", b.pages], ["표지", b.cover], ["책등 이미지", b.sideCover], ["URL", b.link]].forEach(function (p) {
+    [["작가", b.author], ["출판사", b.publisher], ["출간일", b.publishDate], ["페이지", b.pages], ["표지", b.cover], ["URL", b.link]].forEach(function (p) {
       if (p[1] && miss.indexOf(p[0]) >= 0) out.push(p[0]);
     });
     return out;
@@ -814,8 +821,15 @@
   // 예스24에 없는 책(독립출판 등)을 "독립출판"으로 표시 → 보강 목록에서 빠짐 (되돌리기는 노션에서 체크 해제)
   async function markIndie(it, li, btn, msgEl) {
     if (it._busy || it._done) return;
-    if (!window.confirm("'" + (it.title || "이 책") + "' 을(를) 독립출판으로 표시할까요?\n보강 목록에서 빠지고, 노션 '독립출판' 칸이 체크돼요. (되돌리려면 노션에서 체크를 풀면 돼요)")) return;
-    it._busy = true; btn.disabled = true; var old = btn.textContent; btn.textContent = "표시하는 중…";
+    // 노션 임베드 안에서는 확인창(confirm)이 막혀 있을 수 있어, 버튼을 한 번 더 누르는 방식으로 확인
+    if (!btn._armed) {
+      btn._armed = true; btn._label = btn.textContent;
+      btn.textContent = "한 번 더 누르면 표시돼요";
+      if (msgEl) { msgEl.className = "m ind-msg"; msgEl.textContent = "노션 '독립출판' 칸이 체크되고 보강 목록에서 빠져요. (되돌리려면 노션에서 체크를 풀면 돼요)"; }
+      setTimeout(function () { if (btn._armed && !it._busy) { btn._armed = false; btn.textContent = btn._label; if (msgEl) msgEl.textContent = ""; } }, 5000);
+      return;
+    }
+    it._busy = true; btn.disabled = true; var old = btn._label || btn.textContent; btn.textContent = "표시하는 중…";
     try {
       await api("/enrich/mark", { pageId: it.id });
       li.remove();
@@ -824,7 +838,7 @@
       setEStatus(left ? left + "권" + (enr.cursor ? " (더 있어요)" : "") : "목록이 비었어요.");
       updateApplyBtn(); updateClearBtn();
     } catch (e) {
-      it._busy = false; btn.disabled = false; btn.textContent = old;
+      it._busy = false; btn._armed = false; btn.disabled = false; btn.textContent = old;
       if (msgEl) { msgEl.className = "add-msg err"; msgEl.textContent = e.message; } else setAProg(e.message);
     }
   }
@@ -917,7 +931,7 @@
     for (var i = 0; i < list.length; i++) {
       var it = list[i], b = it._am.book;
       btn.textContent = "보강 중 " + (i + 1) + "/" + list.length;
-      var book = { subOriginal: b.subOriginal, author: b.author, publishDate: b.publishDate, pages: b.pages, cover: b.cover, sideCover: b.sideCover, link: b.link };
+      var book = { subOriginal: b.subOriginal, author: b.author, publishDate: b.publishDate, pages: b.pages, cover: b.cover, link: b.link };
       var hit = pubs && b.publisherKey ? pubByKey[b.publisherKey] : null;
       if (hit) book.publisherId = hit.id; else if (b.publisher) book.publisherName = b.publisher;
       try {
