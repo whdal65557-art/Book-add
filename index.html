@@ -79,6 +79,8 @@
   .sec { margin:10px 0 2px; font-size:13px; color:var(--muted); }
   .abar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0 0; }
   #aprog { margin:6px 0 0; min-height:18px; font-size:12px; color:var(--muted); }
+  .nlk { margin-top:14px; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:13px; }
+  .nlk .r { margin:4px 0; word-break:keep-all; overflow-wrap:anywhere; }
   .rw { display:flex; align-items:center; }
   .rw .bk { flex:1; min-width:0; }
   .nl { flex:none; padding:8px 4px 8px 10px; color:var(--accent); font-size:13px; text-decoration:none; white-space:nowrap; }
@@ -143,7 +145,7 @@
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.7.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a></footer>
+  <footer>v0.8.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>)</footer>
 
 <script>
 (function () {
@@ -692,6 +694,31 @@
       addRow.appendChild(btn);
       var msg = el("div", "add-msg");
       cmp.appendChild(addRow); cmp.appendChild(msg);
+      // 국립중앙도서관 서지정보: 보기 전용 독립 영역 (받은 값을 그대로 표시, 노션에는 저장하지 않음)
+      if (b.isbn) {
+        var nbox = el("div", "nlk");
+        nbox.appendChild(el("div", "sec", "국립중앙도서관 서지정보"));
+        var nbtn = el("button", "sub small", "KDC·주제어 보기"); nbtn.type = "button";
+        var nres = el("div", "nlk-res");
+        nbox.appendChild(nbtn); nbox.appendChild(nres);
+        nbtn.addEventListener("click", async function () {
+          nbtn.disabled = true; nbtn.textContent = "조회 중…"; nres.textContent = "";
+          try {
+            var d = await api("/nlk?isbn=" + encodeURIComponent(b.isbn));
+            nbtn.hidden = true;
+            if (!d.found) nres.appendChild(el("div", "m", "국립중앙도서관에 이 ISBN의 정보가 없어요."));
+            else [["표제", d.title], ["저자", d.author], ["발행처", d.publisher], ["쪽수", d.page], ["KDC", d.kdc], ["주제어", d.subject]].forEach(function (p) {
+              var r = el("div", "r"); r.appendChild(el("b", null, p[0] + " "));
+              r.appendChild(document.createTextNode(p[1] || "(값 없음)")); nres.appendChild(r);
+            });
+            nres.appendChild(el("div", "m", "출처: 국립중앙도서관 OpenAPI (www.nl.go.kr)"));
+          } catch (e) {
+            nbtn.disabled = false; nbtn.textContent = "KDC·주제어 보기";
+            nres.appendChild(el("div", "m", e.message));
+          }
+        });
+        cmp.appendChild(nbox);
+      }
       if (it._done) { btn.disabled = true; btn.textContent = "보강 완료 ✓"; }
       else if (!fillCount) { btn.disabled = true; msg.className = "add-msg"; msg.textContent = "채울 수 있는 빈 칸이 없어요."; }
 
