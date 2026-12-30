@@ -145,7 +145,7 @@
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.8.2 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>) <span id="sver"></span></footer>
+  <footer>v0.8.4 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>) <span id="sver"></span></footer>
 
 <script>
 (function () {
@@ -551,10 +551,11 @@
       persist();
       enr.loaded = true;
       enr.cursor = data.next || null;
+      enr.hidden = (reset ? 0 : (enr.hidden || 0)) + (Number(data.hidden) || 0);
       renderEnrich(data.items || []);
       $("emore").hidden = !enr.cursor;
       var n = $("elist").children.length;
-      setEStatus(n ? n + "권" + (enr.cursor ? " (더 있어요)" : "") + (q ? " · 검색 결과(빈 칸이 있는 책만)" : " · 빈 칸이 있는 책") : (q ? "빈 칸이 있는 책 중 검색 결과가 없어요." : "빈 칸이 있는 책이 없어요."));
+      setEStatus(n ? n + "권" + (enr.cursor ? " (더 있어요)" : "") + (q ? " · 검색 결과(빈 칸이 있는 책만)" : " · 빈 칸이 있는 책") + (enr.hidden ? " · 채울 칸 없어 숨김 " + enr.hidden + "권" : "") : (q ? "빈 칸이 있는 책 중 검색 결과가 없어요." : "빈 칸이 있는 책이 없어요."));
     } catch (e) { setEStatus(e.message, true); }
     finally { enr.busy = false; }
   }
@@ -693,11 +694,20 @@
       addRow.appendChild(btn);
       var msg = el("div", "add-msg");
       cmp.appendChild(addRow); cmp.appendChild(msg);
+      // KDC 대분야 이름 (주제어가 한 자리 숫자면 그 숫자, 없으면 KDC 첫 자리). 숫자가 아닌 값은 받은 그대로 표시
+      var KDC_MAIN = ["총류", "철학", "종교", "사회과학", "자연과학", "기술과학", "예술", "언어", "문학", "역사"];
+      function kdcMain(d) {
+        var sj = String(d.subject || "").trim(), k = String(d.kdc || "").trim();
+        if (/^[0-9]$/.test(sj)) return ["대분야", KDC_MAIN[+sj]];
+        if (sj) return ["주제어", sj];
+        if (/^[0-9]/.test(k)) return ["대분야", KDC_MAIN[+k.charAt(0)]];
+        return ["대분야", ""];
+      }
       // 국립중앙도서관 서지정보: 보기 전용 독립 영역 (받은 값을 그대로 표시, 노션에는 저장하지 않음)
       if (b.isbn) {
         var nbox = el("div", "nlk");
         nbox.appendChild(el("div", "sec", "국립중앙도서관 서지정보"));
-        var nbtn = el("button", "sub small", "KDC·주제어 보기"); nbtn.type = "button";
+        var nbtn = el("button", "sub small", "KDC 보기"); nbtn.type = "button";
         var nres = el("div", "nlk-res");
         nbox.appendChild(nbtn); nbox.appendChild(nres);
         nbtn.addEventListener("click", async function () {
@@ -706,13 +716,13 @@
             var d = await api("/nlk?isbn=" + encodeURIComponent(b.isbn));
             nbtn.hidden = true;
             if (!d.found) nres.appendChild(el("div", "m", "국립중앙도서관에 이 ISBN의 정보가 없어요."));
-            else [["표제", d.title], ["저자", d.author], ["발행처", d.publisher], ["쪽수", d.page], ["KDC", d.kdc], ["주제어", d.subject]].forEach(function (p) {
+            else [["표제", d.title], ["저자", d.author], ["발행처", d.publisher], ["쪽수", d.page], ["KDC", d.kdc], kdcMain(d)].forEach(function (p) {
               var r = el("div", "r"); r.appendChild(el("b", null, p[0] + " "));
               r.appendChild(document.createTextNode(p[1] || "(값 없음)")); nres.appendChild(r);
             });
             nres.appendChild(el("div", "m", "출처: 국립중앙도서관 OpenAPI (www.nl.go.kr)"));
           } catch (e) {
-            nbtn.disabled = false; nbtn.textContent = "KDC·주제어 보기";
+            nbtn.disabled = false; nbtn.textContent = "KDC 보기";
             nres.appendChild(el("div", "m", e.message));
           }
         });
