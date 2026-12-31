@@ -78,6 +78,14 @@
   .st-none { color:var(--new); }
   .sec { margin:10px 0 2px; font-size:13px; color:var(--muted); }
   .abar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0 0; }
+  #sstatus { margin:10px 0 4px; min-height:20px; font-size:13px; color:var(--muted); }
+  #sstatus.err { color:#c0392b; }
+  #sprog { margin:6px 0 0; min-height:18px; font-size:12px; color:var(--muted); }
+  .sp-row { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line); font-size:14px; }
+  .sp-row .t { flex:1; min-width:0; }
+  .sp-row .st { flex:none; font-size:12px; color:var(--muted); }
+  .sp-row .st.ok { color:var(--ok); font-weight:600; }
+  .sp-row .st.err { color:#c0392b; }
   #aprog { margin:6px 0 0; min-height:18px; font-size:12px; color:var(--muted); }
   .nlk { margin-top:14px; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:13px; }
   .nlk .r { margin:4px 0; word-break:keep-all; overflow-wrap:anywhere; }
@@ -112,6 +120,7 @@
   <div class="tabs" role="tablist">
     <button type="button" class="tab" id="t-add" role="tab" aria-selected="true">책 추가</button>
     <button type="button" class="tab" id="t-enrich" role="tab" aria-selected="false">보강</button>
+    <button type="button" class="tab" id="t-spine" role="tab" aria-selected="false">책등</button>
   </div>
 
   <div id="tab-add">
@@ -145,7 +154,18 @@
     <div class="row"><button type="button" class="sub small" id="emore" hidden>더 보기</button></div>
   </div>
 
-  <footer>v0.8.4 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>) <span id="sver"></span></footer>
+  <div id="tab-spine" hidden>
+    <div class="m" style="margin-bottom:8px">예스24 책등(작은 크기)을 큰 크기(XL)로 바꿔요. XL이 실제로 있는 책만 바뀌고, 알라딘 등 다른 책등과 이미 XL인 책등은 건드리지 않아요.</div>
+    <div class="abar">
+      <button type="button" class="sub small" id="sscan">책등 확인</button>
+      <button type="button" class="small" id="sapply" hidden>XL로 교체</button>
+    </div>
+    <div id="sstatus"></div>
+    <div id="sprog"></div>
+    <ul id="slist"></ul>
+  </div>
+
+  <footer>v0.9.0 · 도서 정보 출처: <a href="https://www.yes24.com" target="_blank" rel="noopener noreferrer">YES24</a>, 국립중앙도서관 OpenAPI (<a href="https://www.nl.go.kr" target="_blank" rel="noopener noreferrer">www.nl.go.kr</a>) <span id="sver"></span></footer>
 
 <script>
 (function () {
@@ -506,7 +526,7 @@
 
   /* ---------- 탭 ---------- */
   function showTab(name) {
-    ["add", "enrich"].forEach(function (t) {
+    ["add", "enrich", "spine"].forEach(function (t) {
       $("tab-" + t).hidden = t !== name;
       $("t-" + t).setAttribute("aria-selected", t === name ? "true" : "false");
     });
@@ -517,6 +537,7 @@
   }
   $("t-add").addEventListener("click", function () { showTab("add"); });
   $("t-enrich").addEventListener("click", function () { showTab("enrich"); });
+  $("t-spine").addEventListener("click", function () { showTab("spine"); });
 
   /* ---------- 보강 탭: 빈 칸이 있는 기존 책에 예스24 정보 채우기 ---------- */
   var enr = { cursor: null, loaded: false, busy: false };
@@ -777,6 +798,93 @@
     if (verShown) return; verShown = true;
     api("/ping").then(function (d) { $("sver").textContent = "· 서버 " + (d && d.version ? "v" + d.version : "(구버전)"); }).catch(function () { verShown = false; });
   }
+
+  /* ---------- 책등 탭: 예스24 작은 책등(L)을 XL로 교체 ---------- */
+  var sp = { items: [], busy: false, stop: false, armed: 0 };
+  function setSStatus(msg, isErr) { var s = $("sstatus"); s.textContent = msg || ""; s.className = isErr ? "err" : ""; }
+  function setSProg(msg) { $("sprog").textContent = msg || ""; }
+
+  async function spineScan() {
+    if (sp.busy) return;
+    sp.busy = true; sp.items = []; $("slist").textContent = ""; $("sapply").hidden = true; setSProg("");
+    $("sscan").disabled = true; showServerVersion();
+    var scanned = 0, cursor = null, pages = 0;
+    setSStatus("책등을 확인하는 중…");
+    try {
+      do {
+        var d = await api("/spine/list" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""));
+        scanned += Number(d.scanned) || 0;
+        (d.items || []).forEach(function (it) { sp.items.push({ id: it.id, title: it.title, url: it.url }); });
+        cursor = d.next || null; pages++;
+        setSStatus("확인 중… 책등이 있는 책 " + scanned + "권 · 교체 후보 " + sp.items.length + "권");
+      } while (cursor && pages < 60);
+      persist();
+      renderSpine();
+      setSStatus("책등이 있는 책 " + scanned + "권 중 예스24 작은 책등 " + sp.items.length + "권" + (cursor ? " (더 있어요, 교체 후 다시 확인해 주세요)" : ""));
+      $("sapply").hidden = !sp.items.length;
+      $("sapply").textContent = sp.items.length + "권 XL로 교체";
+    } catch (e) { setSStatus(e.message, true); }
+    finally { sp.busy = false; $("sscan").disabled = false; }
+  }
+
+  function renderSpine() {
+    var ul = $("slist");
+    sp.items.forEach(function (it) {
+      var li = el("li", "sp-row");
+      li.appendChild(el("div", "t", it.title || "(제목 없음)"));
+      it._st = el("span", "st", "대기");
+      li.appendChild(it._st);
+      if (it.url && /^https:\/\/(www\.)?notion\.so\//.test(it.url)) {
+        var nl = el("a", "nl", "노션 ↗");
+        nl.href = it.url; nl.target = "_blank"; nl.rel = "noopener noreferrer";
+        li.appendChild(nl);
+      }
+      ul.appendChild(li);
+    });
+  }
+
+  // 교체: 노션 확인창이 막힐 수 있어 두 번 눌러 시작 (5초 안에 다시 누르지 않으면 취소)
+  var spTimer = null;
+  function spLeft() { return sp.items.filter(function (x) { return !x._final; }).length; }
+  async function spineApply() {
+    var btn = $("sapply");
+    if (sp.busy) { sp.stop = true; btn.textContent = "멈추는 중…"; btn.disabled = true; return; }
+    if (!sp.armed) {
+      sp.armed = 1; btn.textContent = "한 번 더 누르면 " + spLeft() + "권을 교체해요";
+      setSProg("XL이 실제로 있는 책만 책등 칸을 XL 주소로 바꿔요. 없거나 확인이 안 되면 그대로 둬요.");
+      clearTimeout(spTimer);
+      spTimer = setTimeout(function () { sp.armed = 0; btn.textContent = spLeft() + "권 XL로 교체"; setSProg(""); }, 5000);
+      return;
+    }
+    clearTimeout(spTimer); sp.armed = 0;
+    sp.busy = true; sp.stop = false; $("sscan").disabled = true; btn.textContent = "중지";
+    var c = { upgraded: 0, noXL: 0, skip: 0, error: 0 }, fails = 0, done = 0;
+    for (var i = 0; i < sp.items.length; i++) {
+      if (sp.stop) break;
+      var it = sp.items[i];
+      if (it._final) continue;
+      it._st.textContent = "교체 중…"; it._st.className = "st";
+      try {
+        var r = await api("/spine/upgrade", { pageId: it.id });
+        fails = 0; it._final = true; done++;
+        if (r.status === "upgraded") { c.upgraded++; it._st.textContent = "XL로 교체함 ✓"; it._st.className = "st ok"; }
+        else if (r.status === "noXL") { c.noXL++; it._st.textContent = "XL 없음(그대로)"; }
+        else if (r.status === "skip") { c.skip++; it._st.textContent = "이미 바뀜"; }
+        else { c.error++; it._final = false; it._st.textContent = "확인 실패(그대로)"; it._st.className = "st err"; }
+      } catch (e) {
+        fails++; c.error++; it._st.textContent = "실패: " + e.message; it._st.className = "st err";
+        if (fails >= 3) { setSProg("연속으로 실패해서 멈췄어요. 설정을 확인한 뒤 다시 시도해 주세요."); break; }
+      }
+      setSProg((i + 1) + "/" + sp.items.length + " · 교체 " + c.upgraded + " · XL 없음 " + c.noXL + " · 이미 바뀜 " + c.skip + " · 실패/확인 못 함 " + c.error);
+      await new Promise(function (r) { setTimeout(r, 450); });
+    }
+    sp.busy = false; $("sscan").disabled = false; btn.disabled = false;
+    var left = spLeft();
+    btn.hidden = !left; btn.textContent = left + "권 XL로 교체";
+    setSStatus("교체 " + c.upgraded + "권 · XL 없음 " + c.noXL + "권 · 이미 바뀜 " + c.skip + "권 · 실패/확인 못 함 " + c.error + "권" + (sp.stop ? " (중지함)" : ""));
+  }
+  $("sscan").addEventListener("click", spineScan);
+  $("sapply").addEventListener("click", spineApply);
 
   /* ---------- 자동 매칭 + 일괄 보강 ---------- */
   function normTitle(s) {
